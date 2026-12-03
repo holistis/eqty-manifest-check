@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { recount, checkBlobs, checkStatements, checkCredentials, checkReferences, makeLoader, parseCid, ed25519KeyOfDidKey } from './lib.mjs'
+import { recount, checkBlobs, checkStatements, checkCredentials, checkCoverage, checkReferences, makeLoader, parseCid, ed25519KeyOfDidKey } from './lib.mjs'
 import { loadManifest, SOURCE } from './source.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
@@ -132,6 +132,44 @@ const credOnly = async (c) => checkCredentials(c, makeLoader(c), [kCred])
   check('an attached JWS where a detached one is required is noticed', r.ok === 0 && r.bad.length === 1, JSON.stringify(r.bad))
 }
 
+{
+  const r = await credOnly(withCred((v) => { v.proof.proofPurpose = 'authentication' }))
+  check('a proof made for another purpose than assertionMethod is noticed', r.ok === 0 && r.bad.length === 1 && r.bad[0][1].includes('purpose'), JSON.stringify(r.bad))
+}
+{
+  const r = await credOnly(withCred((v) => { v.proof.verificationMethod = '#' + v.proof.verificationMethod.split('#')[1] }))
+  check('a relative verification method is left unchecked, never counted as a pass', r.ok === 0 && r.unchecked.length === 1, JSON.stringify(r.unchecked))
+}
+{
+  const L = (1n << 252n) + 27742317777372353535851937790883648493n
+  const sPlusL = (text) => { const b = Buffer.from(text, 'base64url'); let s = 0n; for (let i = 31; i >= 0; i--) s = (s << 8n) | BigInt(b[32 + i]); s += L; for (let i = 0; i < 32; i++) { b[32 + i] = Number(s & 255n); s >>= 8n } return b.toString('base64url') }
+  const r = await credOnly(withCred((v) => { const p = v.proof.jws.split('.'); p[2] = sPlusL(p[2]); v.proof.jws = p.join('.') }))
+  check('the same signature with S plus the group order (a malleable form) is refused', r.ok === 0 && r.bad.length === 1, JSON.stringify(r.bad))
+}
+
+// 3b. coverage: a statement that no signature vouches for, a credential taken away, a statement registered by one DID and vouched for by another
+const covOf = async (c) => checkCoverage(c, await checkCredentials(c, makeLoader(c)))
+{
+  const r = await covOf(fresh())
+  check('zero measurement: 345 of 345 statements are vouched for by a verified credential of their own DID', r.total === 345 && r.covered === 345 && r.uncovered.length === 0 && r.otherSigner.length === 0 && r.subjectsOutside === 0, JSON.stringify(r).slice(0, 160))
+}
+{
+  const c = fresh(); const id = 'urn:cid:bagb6qaq6eplantedplantedplantedplantedplantedplantedplante'
+  c.statements[id] = { ...c.statements[kData], '@id': id }
+  const r = await covOf(c); check('a statement that no credential vouches for is reported as uncovered', r.uncovered.includes(id), JSON.stringify(r.uncovered))
+}
+{
+  const credBase = await checkCredentials(m, makeLoader(m))
+  const count = new Map(); for (const [, s] of credBase.verified) count.set(s, (count.get(s) || 0) + 1)
+  const solo = credBase.verified.find(([, s]) => count.get(s) === 1)
+  const c = fresh(); delete c.statements[solo[0]]
+  const r = await covOf(c); check('a credential taken away leaves its statement uncovered', r.uncovered.length === 1 && r.uncovered[0].endsWith(solo[1].replace(/^urn:cid:/, '')), JSON.stringify(r.uncovered))
+}
+{
+  const c = fresh(); c.statements[kData].registeredBy = didKeyOf(9)
+  const r = await covOf(c); check('a statement registered by one DID and vouched for by another is reported', r.otherSigner.includes(kData), JSON.stringify(r.otherSigner))
+}
+
 // 4. the small readers
 check('a CID that is not base32 multibase is refused', throws(() => parseCid('QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG')))
 check('a CID with its digest cut short is refused', throws(() => parseCid(kBlob.slice(0, -2))))
@@ -146,7 +184,7 @@ const readmeProblems = (readme, result) => {
   const r = result.result
   for (const [needle, what] of [
     [`${r.blobs.ok} of ${r.blobs.total} blobs`, 'the blob count'], [`${r.statements.ok} of ${r.statements.total} statements`, 'the statement count'],
-    [`${r.credentials.ok} of ${r.credentials.total} credentials`, 'the credential count'], [SOURCE.commit, 'the pinned commit'], [SOURCE.sha256, 'the pinned sha256'],
+    [`${r.credentials.ok} of ${r.credentials.total} credentials`, 'the credential count'], [`${r.coverage.covered} of ${r.coverage.total} statements`, 'the coverage count'], [SOURCE.commit, 'the pinned commit'], [SOURCE.sha256, 'the pinned sha256'],
     ['Cite as: github.com/holistis/eqty-manifest-check', 'the cite line'],
   ]) if (!readme.includes(needle)) out.push('README is missing ' + what)
   if (/[\u2013\u2014]|\*\*/.test(readme)) out.push('README has a dash or double asterisks')
@@ -160,6 +198,7 @@ const readmeProblems = (readme, result) => {
   const planted = [
     ['a changed statement count in the README', readme.replace(/711 of 711 statements/, '710 of 711 statements'), result],
     ['a changed blob count in the README', readme.replace(/163 of 163 blobs/, '162 of 163 blobs'), result],
+    ['a changed coverage count in the README', readme.replace(/345 of 345 statements/, '344 of 345 statements'), result],
     ['a removed commit pin', readme.replaceAll(SOURCE.commit, '0'.repeat(40)), result],
     ['a removed cite line', readme.replace('Cite as: github.com/holistis/eqty-manifest-check', 'Cite as: somewhere'), result],
     ['an em dash in the README', readme + '\nA dash \u2014 here.\n', result],

@@ -144,8 +144,9 @@ export async function checkStatements(m, loader, only = null) {
 
 // 3. Every credential: an Ed25519Signature2018 proof with a detached JWS (b64 false). The signed bytes are SHA-256 of the canonical proof options followed by SHA-256 of the canonical
 //    credential without its proof; the key is the one inside the issuer's did:key, and the verification method must belong to that issuer. What cannot be checked is "unchecked", never a pass.
+const subjectOf = (vc) => (Array.isArray(vc.credentialSubject) ? vc.credentialSubject[0]?.id : vc.credentialSubject?.id)
 export async function checkCredentials(m, loader, only = null) {
-  const bad = [], unchecked = []
+  const bad = [], unchecked = [], verified = []
   const issuers = new Set()
   let total = 0, ok = 0
   for (const [key, S] of Object.entries(m.statements || {})) {
@@ -161,7 +162,9 @@ export async function checkCredentials(m, loader, only = null) {
       issuers.add(issuer)
       let pub
       try { pub = ed25519KeyOfDidKey(issuer) } catch (e) { unchecked.push([key, 'issuer: ' + e.message]); continue }
+      if (typeof proof.verificationMethod === 'string' && proof.verificationMethod.startsWith('#')) { unchecked.push([key, 'a relative verification method is not resolved here']); continue }
       if (proof.verificationMethod !== `${issuer}#${pub.fragment}`) { bad.push([key, 'the verification method does not belong to the issuer']); continue }
+      if (proof.proofPurpose !== 'assertionMethod') { bad.push([key, 'the proof purpose is not assertionMethod']); continue }
       const parts = proof.jws.split('.')
       if (parts.length !== 3 || parts[1] !== '') { bad.push([key, 'the JWS is not a detached JWS']); continue }
       const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'))
@@ -173,11 +176,33 @@ export async function checkCredentials(m, loader, only = null) {
       const h1 = sha256(await canon({ '@context': vc['@context'], ...options }, loader, 'URDNA2015'))
       const h2 = sha256(await canon(document, loader, 'URDNA2015'))
       const signed = Buffer.concat([Buffer.from(parts[0] + '.', 'ascii'), h1, h2])
-      if (ed25519.verify(signature, signed, pub.key)) ok++
+      if (ed25519.verify(signature, signed, pub.key, { zip215: false })) { ok++; verified.push([key, subjectOf(vc), issuer]) }
       else bad.push([key, 'the signature does not verify'])
     } catch (e) { bad.push([key, String(e.message).slice(0, 140)]) }
   }
-  return { total, ok, bad, unchecked, issuers: [...issuers] }
+  return { total, ok, bad, unchecked, issuers: [...issuers], verified }
+}
+
+// 3b. Coverage: every statement that is not itself a credential registration must be the subject of a credential that verified, signed by the DID that the statement says registered it.
+//     A statement that nobody vouches for with a signature is reported as uncovered; so is a statement whose registeredBy is another DID than the signer of its credential.
+export function checkCoverage(m, credentialResult, only = null) {
+  const bare = (id) => String(id).replace(/^urn:cid:/, '')
+  const signers = new Map()
+  for (const [, subject, issuer] of credentialResult.verified) { const k = bare(subject); if (!signers.has(k)) signers.set(k, new Set()); signers.get(k).add(issuer) }
+  const uncovered = [], otherSigner = []
+  let total = 0, covered = 0
+  for (const [key, S] of Object.entries(m.statements || {})) {
+    if (S?.['@type'] === 'CredentialRegistration') continue
+    if (only && !only.includes(key)) continue
+    total++
+    const by = signers.get(bare(key))
+    if (!by) { uncovered.push(key); continue }
+    const claimed = typeof S.registeredBy === 'string' ? S.registeredBy : S.registeredBy?.id
+    if (!by.has(claimed)) { otherSigner.push(key); continue }
+    covered++
+  }
+  const subjectsOutside = [...signers.keys()].filter((k) => !Object.keys(m.statements || {}).some((s) => bare(s) === k) && !Object.keys(m.blobs || {}).includes(k)).length
+  return { total, covered, uncovered, otherSigner, subjectsOutside }
 }
 
 // 4. Every CID that a statement names must be a statement, a blob or a context of the manifest itself.
@@ -198,7 +223,7 @@ export function checkReferences(m, only = null) {
 // What the manifest says about itself, so that a reader sees what a pass does not cover.
 export function facts(m) {
   const types = {}, credentialTypes = {}, proofTypes = {}
-  const signers = new Set(), claimedTimes = []
+  const signers = new Set(), claimedTimes = [], signedTimes = [], offsets = {}
   for (const S of Object.values(m.statements || {})) {
     types[S['@type']] = (types[S['@type']] || 0) + 1
     if (S.registeredBy) signers.add(typeof S.registeredBy === 'string' ? S.registeredBy : S.registeredBy.id)
@@ -208,29 +233,43 @@ export function facts(m) {
       credentialTypes[t] = (credentialTypes[t] || 0) + 1
       const p = S.credential.proof?.type || 'none'
       proofTypes[p] = (proofTypes[p] || 0) + 1
+      if (S.credential.validFrom) {
+        signedTimes.push(String(S.credential.validFrom))
+        if (S.timestamp) { const d = Math.round((Date.parse(S.timestamp) - Date.parse(S.credential.validFrom)) / 60000); offsets[d] = (offsets[d] || 0) + 1 }
+      }
     }
   }
   claimedTimes.sort()
+  signedTimes.sort()
   return {
     version: m.version, statements: Object.keys(m.statements || {}).length, blobs: Object.keys(m.blobs || {}).length, contexts: Object.keys(m.contexts || {}).length,
     statementTypes: types, credentialTypes, proofTypes, registeredBy: [...signers],
-    claimedTimeRange: claimedTimes.length ? [claimedTimes[0], claimedTimes[claimedTimes.length - 1]] : null,
+    unsignedTimestampRange: claimedTimes.length ? [claimedTimes[0], claimedTimes[claimedTimes.length - 1]] : null,
+    signedValidFromRange: signedTimes.length ? [signedTimes[0], signedTimes[signedTimes.length - 1]] : null,
+    unsignedMinusSignedMinutes: offsets,
     hardwareEvidence: Object.values(credentialTypes).length && Object.keys(credentialTypes).every((t) => t === 'VerifiableCredential') ? 'none: every credential is a plain VerifiableCredential' : 'present or unclear: not checked by this recount',
   }
 }
 
 export async function recount(m) {
   const loader = makeLoader(m)
+  const credentials = await checkCredentials(m, loader)
+  const coverage = checkCoverage(m, credentials)
+  delete credentials.verified
   return {
     blobs: checkBlobs(m),
     statements: await checkStatements(m, loader),
-    credentials: await checkCredentials(m, loader),
+    credentials,
+    coverage,
     references: checkReferences(m),
     notChecked: [
-      'the addresses of the context documents: the manifest stores them as parsed JSON, and the bytes that their address was computed from are not in it',
+      'the bytes behind the addresses of the context documents: the manifest stores them as parsed JSON. A context that a statement uses is pinned indirectly, because changing it changes the canonical form of that statement and so its address',
+      'what an address does not cover: it covers the RDF graph that the JSON expresses, not the JSON text, so the order of a list of inputs, an input listed twice, a one item array in place of a single value and duplicate JSON keys do not change it',
+      'CIDs named inside the bytes of blobs: they are not followed',
       'that anything the manifest says happened did happen: the signatures show who vouches for a statement, not that it is true',
       'who holds the signing key: a did:key names a key and nothing else',
-      'the times in the manifest: they are claims of whoever signed, unless an outside timestamp or anchor says otherwise',
+      'the times: the unsigned registration times and the times inside the signed credentials are claims of whoever wrote them, see facts',
+      'the manifest as a whole: it is an unsigned set, and removing a statement together with the credential about it is not noticed',
       'hardware attestation: see facts.hardwareEvidence',
     ],
     facts: facts(m),

@@ -45,15 +45,25 @@
     "did:key:z6MkqWiZdvahw5qQMBvrJfgTh7sLafRq18VpubrhnGnkRsrj"
    ]
   },
+  "coverage": {
+   "total": 345,
+   "covered": 345,
+   "uncovered": [],
+   "otherSigner": [],
+   "subjectsOutside": 0
+  },
   "references": {
    "named": 509,
    "missing": []
   },
   "notChecked": [
-   "the addresses of the context documents: the manifest stores them as parsed JSON, and the bytes that their address was computed from are not in it",
+   "the bytes behind the addresses of the context documents: the manifest stores them as parsed JSON. A context that a statement uses is pinned indirectly, because changing it changes the canonical form of that statement and so its address",
+   "what an address does not cover: it covers the RDF graph that the JSON expresses, not the JSON text, so the order of a list of inputs, an input listed twice, a one item array in place of a single value and duplicate JSON keys do not change it",
+   "CIDs named inside the bytes of blobs: they are not followed",
    "that anything the manifest says happened did happen: the signatures show who vouches for a statement, not that it is true",
    "who holds the signing key: a did:key names a key and nothing else",
-   "the times in the manifest: they are claims of whoever signed, unless an outside timestamp or anchor says otherwise",
+   "the times: the unsigned registration times and the times inside the signed credentials are claims of whoever wrote them, see facts",
+   "the manifest as a whole: it is an unsigned set, and removing a statement together with the credential about it is not noticed",
    "hardware attestation: see facts.hardwareEvidence"
   ],
   "facts": {
@@ -76,10 +86,17 @@
    "registeredBy": [
     "did:key:z6MkqWiZdvahw5qQMBvrJfgTh7sLafRq18VpubrhnGnkRsrj"
    ],
-   "claimedTimeRange": [
+   "unsignedTimestampRange": [
     "2026-09-20T06:48:05Z",
     "2026-09-20T06:48:09Z"
    ],
+   "signedValidFromRange": [
+    "2026-09-20T05:48:05.361807Z",
+    "2026-09-20T05:48:09.192026Z"
+   ],
+   "unsignedMinusSignedMinutes": {
+    "60": 366
+   },
    "hardwareEvidence": "none: every credential is a plain VerifiableCredential"
   }
  }
