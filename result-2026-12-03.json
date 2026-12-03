@@ -1,0 +1,86 @@
+{
+ "tool": "eqty-manifest-check 0.1.0",
+ "source": {
+  "repo": "eqtylab/eqty-skills",
+  "commit": "50a293c76a67fc18f806586d4db87ab4d44c4185",
+  "path": "examples/mode1/deepagent/research_agent/research_agent_manifest.json",
+  "sha256": "2e9baec6a101bd03a8d17517f7a0503ae5a35299711c2997fa13989ada248413",
+  "bytes": 750805
+ },
+ "result": {
+  "blobs": {
+   "total": 163,
+   "ok": 163,
+   "bad": []
+  },
+  "statements": {
+   "total": 711,
+   "ok": 711,
+   "bad": [],
+   "byType": {
+    "CredentialRegistration": {
+     "total": 366,
+     "ok": 366
+    },
+    "DataRegistration": {
+     "total": 120,
+     "ok": 120
+    },
+    "MetadataRegistration": {
+     "total": 173,
+     "ok": 173
+    },
+    "ComputationRegistration": {
+     "total": 52,
+     "ok": 52
+    }
+   }
+  },
+  "credentials": {
+   "total": 366,
+   "ok": 366,
+   "bad": [],
+   "unchecked": [],
+   "issuers": [
+    "did:key:z6MkqWiZdvahw5qQMBvrJfgTh7sLafRq18VpubrhnGnkRsrj"
+   ]
+  },
+  "references": {
+   "named": 509,
+   "missing": []
+  },
+  "notChecked": [
+   "the addresses of the context documents: the manifest stores them as parsed JSON, and the bytes that their address was computed from are not in it",
+   "that anything the manifest says happened did happen: the signatures show who vouches for a statement, not that it is true",
+   "who holds the signing key: a did:key names a key and nothing else",
+   "the times in the manifest: they are claims of whoever signed, unless an outside timestamp or anchor says otherwise",
+   "hardware attestation: see facts.hardwareEvidence"
+  ],
+  "facts": {
+   "version": "3",
+   "statements": 711,
+   "blobs": 163,
+   "contexts": 2,
+   "statementTypes": {
+    "CredentialRegistration": 366,
+    "DataRegistration": 120,
+    "MetadataRegistration": 173,
+    "ComputationRegistration": 52
+   },
+   "credentialTypes": {
+    "VerifiableCredential": 366
+   },
+   "proofTypes": {
+    "Ed25519Signature2018": 366
+   },
+   "registeredBy": [
+    "did:key:z6MkqWiZdvahw5qQMBvrJfgTh7sLafRq18VpubrhnGnkRsrj"
+   ],
+   "claimedTimeRange": [
+    "2026-09-20T06:48:05Z",
+    "2026-09-20T06:48:09Z"
+   ],
+   "hardwareEvidence": "none: every credential is a plain VerifiableCredential"
+  }
+ }
+}

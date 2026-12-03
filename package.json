@@ -1,0 +1,18 @@
+{
+  "name": "eqty-manifest-check",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A recount of an EQTY lineage manifest from public standards only: content addresses, canonical forms and signatures.",
+  "scripts": {
+    "recount": "node reproduce.mjs --fetch",
+    "test": "node selftest.mjs --fetch"
+  },
+  "engines": { "node": ">=24.8.0" },
+  "license": "MIT",
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "jsonld": "9.0.0"
+  }
+}
